@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#16225a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Sign in to Tsuyaku</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="sign-in">
+  <form method="post" action="/login">
+    <h1>Tsuyaku</h1>
+    <p class="problem" id="wrong">That password isn’t right.</p>
+    <p class="problem" id="slow">Too many tries. Wait a minute, then try again.</p>
+    <p class="problem" id="unset">There is no password yet. On your computer, run <b>npx wrangler secret put APP_PASSWORD</b> and choose one of 12 characters or more.</p>
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+    <button type="submit">Sign in</button>
+  </form>
+</body>
+</html>

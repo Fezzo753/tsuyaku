@@ -1,0 +1,10 @@
+# Keys and passwords
+.env
+.dev.vars
+
+# Saved transcripts when running on your own computer
+sessions/
+
+.wrangler/
+node_modules/
+*.log
