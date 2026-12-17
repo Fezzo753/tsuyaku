@@ -20,7 +20,7 @@ const FULL = 4403;
 const REPLACED = 4409;
 
 export const ROOM_LANGUAGES = ['en', 'ja', 'zh', 'zh-Hant', 'ko'];
-export const ROOM_MODES = ['person', 'remote']; // hold to talk, or microphones that stay on
+export const ROOM_MODES = ['person', 'open', 'remote']; // in person: hold to talk, or microphones on; or apart
 const ROLES = ['host', 'guest'];
 
 export class Room extends DurableObject {
@@ -29,20 +29,26 @@ export class Room extends DurableObject {
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
   }
 
-  /** { host, langs: [host's, guest's], mode, expires, hostSeen }, or undefined if there is no session. */
+  /** { host, langs: [host's, guest's], mode, service, expires, hostSeen }, or undefined if there is no session. */
   async #session() {
     const session = await this.ctx.storage.get('session');
     return session && session.expires > Date.now() ? session : undefined;
   }
 
-  async open(host, langs, mode) {
+  async open(host, langs, mode, service = 'scribe') {
     if (await this.#session()) return;
     const now = Date.now();
-    await this.ctx.storage.put('session', { host, langs, mode, expires: now + LIFE, hostSeen: now });
+    await this.ctx.storage.put('session', { host, langs, mode, service, expires: now + LIFE, hostSeen: now });
     this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS lines (
       n INTEGER PRIMARY KEY, id TEXT UNIQUE, side INTEGER, text TEXT, at INTEGER,
       out TEXT DEFAULT '', failed INTEGER DEFAULT 0)`);
     await this.ctx.storage.setAlarm(now + HOST_AWAY);
+  }
+
+  /** { langs, mode } while the session lasts, otherwise null. */
+  async details() {
+    const session = await this.#session();
+    return session ? { langs: session.langs, mode: session.mode } : null;
   }
 
   /** May the guest use the paid services? Only while the host is around. */
@@ -76,8 +82,8 @@ export class Room extends DurableObject {
     }
     if (side === 0) await this.ctx.storage.setAlarm(session.expires);
 
-    const lines = this.ctx.storage.sql.exec('SELECT id, side, text, at, out, failed FROM lines ORDER BY n').toArray();
-    server.send(JSON.stringify({ t: 'hello', me: side, langs: session.langs, mode: session.mode, here: this.#here(), lines }));
+    const lines = this.ctx.storage.sql.exec('SELECT id, side, text, at, out, failed FROM lines ORDER BY at, n').toArray();
+    server.send(JSON.stringify({ t: 'hello', me: side, langs: session.langs, mode: session.mode, service: session.service ?? 'scribe', here: this.#here(), lines, now: Date.now() }));
     this.#tell(server, { t: 'here', here: this.#here(), langs: session.langs });
     return reply;
   }
@@ -96,8 +102,9 @@ export class Room extends DurableObject {
     if (!id || !(await this.#session())) return;
 
     if (msg.t === 'line' && text) {
-      // People can only change their own lines.
-      const at = Date.now();
+      // People can only change their own lines. Each phone says when the line was
+      // started, by this server's clock, give or take; anything odd gets now instead.
+      const at = Number.isFinite(msg.at) && Math.abs(msg.at - Date.now()) < 10 * 60_000 ? Math.round(msg.at) : Date.now();
       const full = sql.exec('SELECT COUNT(*) AS c FROM lines').one().c >= MAX_LINES;
       const [line] = sql.exec('SELECT side FROM lines WHERE id = ?', id).toArray();
       if (line ? line.side !== side : full) return;

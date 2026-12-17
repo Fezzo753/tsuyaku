@@ -1,31 +1,15 @@
-// Microphone in, transcript out. Streams audio to ElevenLabs Scribe over a
-// WebSocket and keeps the session alive when the connection drops.
-// API: https://elevenlabs.io/docs/api-reference/speech-to-text/v-1-speech-to-text-realtime
+// Microphone in, transcript out. Streams audio to the chosen transcription
+// service (see services.js) and keeps the session alive when the connection drops.
 
-// Best first. If ElevenLabs rejects the options (an account without v3 Live, or
-// a parameter that has changed), the next set is tried instead of giving up.
-// One language when each person has their own phone, two when they share one.
-const PROFILES = [
-  // multilang_mode: each language in its own script, even switching mid-sentence.
-  // turn_prediction: also ends a line when the speaker sounds finished, not only on silence.
-  // language_code and secondary_languages: only these, so a short "hai" isn't heard as Korean.
-  ([a, b]) => ({ model_id: 'scribe_v3_live', commit_strategy: 'turn_prediction', no_verbatim: 'true', language_code: a, ...(b && { multilang_mode: 'true', secondary_languages: b }) }),
-  ([a, b]) => ({ model_id: 'scribe_v3_live', commit_strategy: 'vad', ...(b ? { multilang_mode: 'true' } : { language_code: a }) }),
-  ([a, b]) => ({ model_id: 'scribe_v2_realtime', commit_strategy: 'vad', ...(!b && { language_code: a }) }),
-];
+import { RATE, SERVICES } from './services.js';
+import { sayError, t } from './words.js';
 
-// Errors that trying again won't fix.
-const FATAL = {
-  auth_error: 'ElevenLabs rejected the API key. Check ELEVENLABS_API_KEY.',
-  quota_exceeded: 'Your ElevenLabs account is out of credit.',
-  unaccepted_terms: 'Accept the Scribe terms in your ElevenLabs dashboard, then try again.',
-};
-
-const RATE = 16000;
+const NAMES = { scribe: 'ElevenLabs', soniox: 'Soniox', deepgram: 'Deepgram', assemblyai: 'AssemblyAI' };
+const nameOf = (service) => NAMES[service] ?? t('transcriptionServer');
+const Capital = (text) => text[0].toUpperCase() + text.slice(1);
 const QUEUE_LIMIT = 200; // chunks of 100 ms held while disconnected: 20 seconds
 const MAX_FAILURES = 6;
 const IDLE_LIMIT = 10 * 60_000;
-const IDLE_MESSAGE = 'Paused after 10 minutes with no speech.';
 
 // Hold to talk
 const LEAD_IN = 3; // chunks kept from just before the press, so the first word isn't clipped
@@ -72,6 +56,8 @@ export class VoiceMeter {
  *   start(options) … stop()          hands-free
  *   press(options) … release()       hold to talk, with close() at the end
  *
+ * options: { service, deviceId, pause, keyterms, languages, onCall }
+ *
  * handlers: {
  *   partial(text), commit(text)      transcript
  *   state(name, message?, cause?)    connecting | listening | reconnecting | sending | stopped
@@ -86,7 +72,7 @@ export class Listener {
   constructor(handlers) {
     this.on = handlers;
     this.active = false; // the microphone is open
-    this.profile = 0;
+    this.attempts = {}; // per service: how many sets of settings it has refused
     this.meter = new VoiceMeter();
   }
 
@@ -102,8 +88,8 @@ export class Listener {
     this.#closeMic();
     if (this.ready && this.pending) {
       this.#flush();
-      this.#send(new Int16Array(0), true);
-      await this.#committedWithin(2500);
+      this.#raw(this.link.finish());
+      await this.#committedWithin(this.link.patience ?? 2500);
     }
     this.#end();
   }
@@ -204,7 +190,7 @@ export class Listener {
     }
     if (!this.active) return this.#closeMic();
     this.stream.getAudioTracks()[0].addEventListener('ended', () => {
-      if (this.active) this.#end('The microphone was disconnected.', 'mic');
+      if (this.active) this.#end(t('micUnplugged'), 'mic');
     });
     await context.audioWorklet.addModule('/mic-worklet.js');
     if (!this.active) return;
@@ -241,7 +227,7 @@ export class Listener {
     this.queue.push(pcm);
     if (this.queue.length > QUEUE_LIMIT) this.queue.shift();
     if (this.ready) this.#flush();
-    if (quietFor > IDLE_LIMIT) this.#end(IDLE_MESSAGE, 'idle');
+    if (quietFor > IDLE_LIMIT) this.#end(t('idle'), 'idle');
   }
 
   /** After letting go: get the last words transcribed. */
@@ -255,14 +241,19 @@ export class Listener {
     for (let waited = 0; !this.ready && current() && waited < 8000; waited += 100) await wait(100);
     if (!current()) return;
 
-    // Silence is what tells Scribe someone has stopped, so send it a burst.
-    // If that isn't enough, ask outright.
     this.#flush();
-    this.#send(new Int16Array(Math.round(RATE * Math.max(1, this.options.pause + 0.3))), false);
-    const ended = await this.#committedWithin(900);
-    if (!ended && current() && (this.pending || !this.heard)) {
-      this.#send(new Int16Array(0), true);
-      await this.#committedWithin(1600);
+    if (this.link.burst) {
+      // Silence is what tells Scribe someone has stopped, so send it a burst.
+      // If that isn't enough, ask outright.
+      this.#send(new Int16Array(Math.round(RATE * Math.max(1, this.options.pause + 0.3))));
+      const ended = await this.#committedWithin(900);
+      if (!ended && current() && (this.pending || !this.heard)) {
+        this.#raw(this.link.finish());
+        await this.#committedWithin(1600);
+      }
+    } else {
+      this.#raw(this.link.finish()); // the others can be asked straight away
+      await this.#committedWithin(this.link.patience ?? 2500);
     }
     if (!current()) return;
     if (this.pending) this.#commit(this.pending);
@@ -273,99 +264,108 @@ export class Listener {
   async #connect() {
     if (this.connecting) return;
     this.connecting = true;
+    const service = this.options.service || 'scribe';
+    const name = nameOf(service);
+    const headers = () => this.on.headers?.() ?? {};
     let session;
     try {
-      const reply = await fetch('/api/scribe-token', { method: 'POST', headers: this.on.headers?.() ?? {} });
+      const reply = await fetch('/api/stt-token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers() },
+        body: JSON.stringify({ service }),
+      });
       if (reply.status === 401) { this.#end(); return this.on.signedOut(); }
       session = await reply.json();
-      if (reply.status === 400 || reply.status === 403) return this.#end(session.error, 'service');
-      if (!reply.ok) throw new Error(session.error);
+      if (reply.status === 400 || reply.status === 403) return this.#end(sayError(session), 'service');
+      if (!reply.ok) throw new Error(sayError(session));
     } catch (err) {
-      return this.#retry(err instanceof TypeError ? 'Tsuyaku’s server isn’t answering.' : err.message);
+      return this.#retry(err instanceof TypeError ? t('serverSilent') : err.message);
     } finally {
       this.connecting = false;
     }
     if (!this.active) return;
 
-    const { pause, keyterms, languages } = this.options;
-    const params = new URLSearchParams({
-      token: session.token,
-      audio_format: 'pcm_16000',
-      vad_silence_threshold_secs: String(pause),
-      ...PROFILES[this.profile](languages),
-    });
-    for (const term of keyterms) params.append('keyterms', term);
-
-    const ws = new WebSocket(`${session.url}?${params}`);
+    const attempt = this.attempts[service] ?? 0;
+    const link = SERVICES[session.service ?? service](session, this.options, attempt, this.lastLine, headers);
+    const ws = link.socket ? link.socket() : new WebSocket(link.url, link.protocols ?? []);
+    ws.binaryType = 'arraybuffer';
     let problem = '';
     let opened = 0;
     let quiet = false; // an ending that isn't a fault
     this.ws = ws;
+    this.link = link;
 
-    ws.onmessage = ({ data }) => {
+    const ready = () => {
+      opened = Date.now();
+      this.ready = true;
+      this.unopened = 0;
+      this.#flush();
+      if (!this.byHand || this.held) this.on.state('listening');
+    };
+    const refused = (why) => {
+      problem = why;
+      if (link.simpler) {
+        this.attempts[service] = attempt + 1;
+        quiet = true;
+        this.on.notice(Capital(t('simpler', name, why)));
+      } else {
+        this.#end(Capital(t('refusedConnection', name, why)), 'service');
+      }
+    };
+    const handle = (event) => {
       if (this.ws !== ws) return;
-      const msg = JSON.parse(data);
-      switch (msg.message_type) {
-        case 'session_started':
-          opened = Date.now();
-          this.ready = true;
-          // Only the first chunk may carry context, and it works best under 50 characters.
-          this.context = this.lastLine.slice(-49);
-          this.#flush();
-          if (!this.byHand || this.held) this.on.state('listening');
-          break;
-        case 'partial_transcript':
-          if (msg.text.trim()) {
-            this.lastSpeech = Date.now();
-            this.pending = msg.text;
-            this.on.partial(msg.text);
-          }
-          break;
-        case 'committed_transcript':
-          this.#commit(msg.text);
-          break;
-        case 'invalid_request':
-          problem = msg.error;
-          if (this.profile < PROFILES.length - 1) {
-            this.profile++;
-            quiet = true;
-            this.on.notice(`ElevenLabs refused the preferred settings, so this is trying simpler ones. (${msg.error})`);
-          } else {
-            this.#end(`ElevenLabs refused the connection: ${msg.error}`, 'service');
-          }
-          break;
-        case 'commit_throttled':
-        case 'warning':
-          console.warn('Scribe:', msg.error || msg.warning);
-          break;
-        default:
-          if (FATAL[msg.message_type]) this.#end(FATAL[msg.message_type], 'service');
-          else if (msg.error) {
-            console.warn('Scribe:', msg.message_type, msg.error);
-            problem = msg.error;
-            // Long silences and session limits are normal.
-            quiet = ['insufficient_audio_activity', 'session_time_limit_exceeded'].includes(msg.message_type);
-          }
+      if (event.ready) ready();
+      else if ('partial' in event) {
+        this.lastSpeech = Date.now();
+        this.pending = event.partial;
+        this.on.partial(event.partial);
+      } else if ('commit' in event) this.#commit(event.commit);
+      else if (event.refused) refused(event.refused);
+      else if (event.fatal) this.#end(event.fatal, 'service');
+      else if (event.keep) { // one sentence went wrong, the rest carry on
+        this.on.notice(event.problem);
+        this.#commit('');
+      } else if (event.problem) {
+        problem = event.problem;
+        quiet = Boolean(event.quiet);
       }
     };
 
-    ws.onclose = ({ reason }) => {
+    ws.onopen = () => {
       if (this.ws !== ws) return;
+      if (link.hello) ws.send(link.hello());
+      if (!link.waits) ready();
+    };
+    ws.onmessage = ({ data }) => {
+      if (this.ws !== ws) return;
+      let events;
+      try { events = link.read(data); } catch (err) { console.warn(name, err, data); return; }
+      for (const event of events) handle(event);
+    };
+    ws.onclose = (close) => {
+      if (this.ws !== ws) return;
+      for (const event of link.closed?.(close) ?? []) handle(event);
+      if (this.ws !== ws || !this.active) return;
       this.ready = false;
       this.ws = null;
       // The old session's unfinished words won't be sent again, so keep them.
       if (this.pending) this.#commit(this.pending);
       if (opened && Date.now() - opened > 5000) this.failures = 0;
-      // Scribe hangs up 15 seconds after the last word. The next press calls back.
+      // Refused at the door, twice: try without the extras.
+      if (!opened && link.closed && link.simpler && (this.unopened = (this.unopened || 0) + 1) >= 2) {
+        this.attempts[service] = attempt + 1;
+        this.unopened = 0;
+      }
+      // The service hangs up a while after the last word. The next press calls back.
       if (this.byHand && !this.held && !this.finishing) return;
-      this.#retry(problem || reason || 'Lost the connection to ElevenLabs.', quiet);
+      this.#retry(problem || close.reason || t('lostConnection', name), quiet);
     };
   }
 
   async #retry(problem, quiet = false) {
     if (!this.active) return;
     if (++this.failures > MAX_FAILURES) return this.#end(problem, 'service');
-    if (Date.now() - this.lastSpeech > IDLE_LIMIT) return this.#end(IDLE_MESSAGE, 'idle');
+    if (Date.now() - this.lastSpeech > IDLE_LIMIT) return this.#end(t('idle'), 'idle');
     if (!quiet) this.on.state('reconnecting', problem);
     await wait(Math.min(8000, 250 * 2 ** this.failures));
     if (!this.active || this.ws) return;
@@ -392,24 +392,23 @@ export class Listener {
   }
 
   #flush() {
+    const most = Math.max(1, Math.floor((this.link?.largest ?? RATE) / 1600));
     while (this.queue.length) {
-      const batch = this.queue.splice(0, 10); // at most one second per message
+      const batch = this.queue.splice(0, Math.min(10, most)); // at most one second per message
       const pcm = new Int16Array(batch.reduce((n, c) => n + c.length, 0));
       let at = 0;
       for (const chunk of batch) { pcm.set(chunk, at); at += chunk.length; }
-      this.#send(pcm, false);
+      this.#send(pcm);
     }
   }
 
-  #send(pcm, commit) {
-    if (this.ws?.readyState !== WebSocket.OPEN) return;
-    const bytes = new Uint8Array(pcm.buffer);
-    let binary = '';
-    for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
-    const message = { message_type: 'input_audio_chunk', audio_base_64: btoa(binary), commit, sample_rate: RATE };
-    if (this.context) message.previous_text = this.context;
-    this.context = '';
-    this.ws.send(JSON.stringify(message));
+  #send(pcm) {
+    if (this.ws?.readyState === 1) this.#raw(this.link.audio(pcm));
+  }
+
+  /** A message as the service wants it. */
+  #raw(data) {
+    if (this.ws?.readyState === 1) this.ws.send(data);
   }
 
   #dropSession() {
@@ -433,11 +432,11 @@ export class Listener {
 
 function micError(err) {
   switch (err.name) {
-    case 'NotAllowedError': return 'The browser is blocking the microphone. Allow it from the icon in the address bar, then press the microphone again.';
-    case 'NotFoundError': return 'No microphone found. Plug one in, then press the microphone again.';
-    case 'NotReadableError': return 'Another app is using the microphone. Close it, then press the microphone again.';
-    case 'SecurityError': return 'Browsers only allow the microphone on localhost or an https address.';
-    default: return `Couldn’t start the microphone: ${err.message || err.name}`;
+    case 'NotAllowedError': return t('micBlocked');
+    case 'NotFoundError': return t('noMic');
+    case 'NotReadableError': return t('micBusy');
+    case 'SecurityError': return t('needHttps');
+    default: return t('micFailed', err.message || err.name);
   }
 }
 

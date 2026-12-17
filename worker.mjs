@@ -7,7 +7,9 @@
 
 import { api, json, pageHeaders, sameOrigin } from './api.mjs';
 import { d1Store, history } from './history.mjs';
+import { joinCodes } from './joincodes.mjs';
 import { ROOM_LANGUAGES, ROOM_MODES } from './room.mjs';
+import { SERVICE_IDS } from './stt.mjs';
 
 export { Room } from './room.mjs';
 
@@ -29,6 +31,8 @@ export default {
 
     const signedIn = await hasSession(request, env);
     if (pathname === '/api/room') return room(request, env, signedIn);
+    if (pathname === '/api/join-code') return newJoinCode(request, env, signedIn);
+    if (pathname === '/api/join') return joinByCode(request, env);
     if (signedIn && pathname.startsWith('/api/sessions')) return history(request, d1Store(env.DB));
     if (pathname.startsWith('/api/')) {
       return signedIn || (await guestMay(request, env)) ? api(request, options) : json(401, { error: 'Sign in again.' });
@@ -59,11 +63,11 @@ async function room(request, env, signedIn) {
 
   if (request.method === 'POST') {
     if (!signedIn) return json(401, { error: 'Sign in again.' });
-    const { device, langs, mode } = await request.json().catch(() => ({}));
+    const { device, langs, mode, service = 'scribe' } = await request.json().catch(() => ({}));
     const [a, b] = Array.isArray(langs) ? langs : [];
-    if (!/^[\w-]{8,40}$/.test(device) || a === b || ![a, b].every((l) => ROOM_LANGUAGES.includes(l)) || !ROOM_MODES.includes(mode)) return json(400, { error: 'Bad request' });
+    if (!/^[\w-]{8,40}$/.test(device) || a === b || ![a, b].every((l) => ROOM_LANGUAGES.includes(l)) || !ROOM_MODES.includes(mode) || !SERVICE_IDS.includes(service)) return json(400, { error: 'Bad request' });
     const code = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-    await roomNamed(env, code).open(device, [a, b], mode);
+    await roomNamed(env, code).open(device, [a, b], mode, service); // the guest listens with the host's service
     return json(200, { code });
   }
 
@@ -78,10 +82,33 @@ async function room(request, env, signedIn) {
   return roomNamed(env, code).fetch(new Request(request, { headers }));
 }
 
+/** The host asks for a code to show. Each time, a fresh one. */
+async function newJoinCode(request, env, signedIn) {
+  if (!sameOrigin(request) || request.method !== 'POST') return json(403, { error: 'This request didn’t come from the app.' });
+  if (!signedIn) return json(401, { error: 'Sign in again.' });
+  const { code } = await request.json().catch(() => ({}));
+  if (!CODE.test(code || '')) return json(400, { error: 'Bad request' });
+  const session = await roomNamed(env, code).details();
+  if (!session) return json(404, { error: 'This session has ended.' });
+  return json(200, await joinCodes(env.DB).issue(code, session.langs, session.mode));
+}
+
+/** The guest types a code. Ten tries a minute from one address. */
+async function joinByCode(request, env) {
+  if (!sameOrigin(request) || request.method !== 'POST') return json(403, { error: 'This request didn’t come from the app.' });
+  const from = request.headers.get('cf-connecting-ip') || 'unknown';
+  if (!(await env.JOIN_LIMIT.limit({ key: from })).success) return json(429, { error: 'Too many tries. Wait a minute, then try again.' });
+  const { short } = await request.json().catch(() => ({}));
+  const found = /^\d{6}$/.test(short || '') ? await joinCodes(env.DB).use(short) : null;
+  if (!found || !(await roomNamed(env, found.code).details())) return json(404, { error: 'That code isn’t in use.' });
+  return json(200, found);
+}
+
 async function guestMay(request, env) {
   const { pathname } = new URL(request.url);
   const code = request.headers.get('x-room') || '';
-  if (request.method !== 'POST' || pathname !== '/api/scribe-token' || !CODE.test(code)) return false;
+  const allowed = ['/api/stt-token', '/api/scribe-token', '/api/transcribe']; // listening, and nothing else
+  if (request.method !== 'POST' || !allowed.includes(pathname) || !CODE.test(code)) return false;
   if (!(await roomNamed(env, code).guestAllowed())) return false;
   return (await env.GUEST_LIMIT.limit({ key: code })).success;
 }

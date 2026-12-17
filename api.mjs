@@ -1,22 +1,21 @@
-// The app's three API routes, as plain web Request → Response functions, so
+// The app's API routes, as plain web Request → Response functions, so
 // the same code runs on your PC (server.mjs) and on Cloudflare (worker.mjs).
 
+import { availableServices, isRefusal, serviceSockets, serviceToken, SERVICE_IDS, transcribeCustom } from './stt.mjs';
 import { availableModels, translate } from './translate.mjs';
-
-// Change these two only for an ElevenLabs data-residency workspace.
-const scribeHttp = () => process.env.SCRIBE_HTTP_URL || 'https://api.elevenlabs.io';
-const scribeWs = () => process.env.SCRIBE_WS_URL || 'wss://api.elevenlabs.io';
 
 /**
  * howToAdd(name) says how to set a missing key, which differs by where this runs.
  * rooms says whether two phones can be linked here.
  */
-export async function api(request, { howToAdd, rooms = false }) {
+export async function api(request, { howToAdd, rooms = false, local = false }) {
   // These routes spend money, so only the app's own pages may call them.
   if (!sameOrigin(request)) return json(403, { error: 'This request didn’t come from the app.' });
   switch (`${request.method} ${new URL(request.url).pathname}`) {
-    case 'GET /api/config': return config(howToAdd, rooms);
-    case 'POST /api/scribe-token': return scribeToken(howToAdd);
+    case 'GET /api/config': return config(howToAdd, rooms, local);
+    case 'POST /api/stt-token': return sttToken(request, howToAdd);
+    case 'POST /api/scribe-token': return sttToken(null, howToAdd); // pages opened before other services existed
+    case 'POST /api/transcribe': return transcribe(request);
     case 'POST /api/translate': return translation(request);
     default: return json(404, { error: 'Not found' });
   }
@@ -25,7 +24,7 @@ export async function api(request, { howToAdd, rooms = false }) {
 export function pageHeaders(url) {
   const ownSockets = `${url.protocol.replace('http', 'ws')}//${url.host}`; // older Safari doesn't count these as 'self'
   return {
-    'content-security-policy': `default-src 'self'; connect-src 'self' ${ownSockets} ${scribeWs()}; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
+    'content-security-policy': `default-src 'self'; connect-src 'self' ${ownSockets} ${serviceSockets()}; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
     'permissions-policy': 'microphone=(self)',
     'referrer-policy': 'same-origin',
     'x-content-type-options': 'nosniff',
@@ -42,36 +41,37 @@ export function sameOrigin(request) {
   try { return new URL(origin).host === new URL(request.url).host; } catch { return false; }
 }
 
-function config(howToAdd, rooms) {
+function config(howToAdd, rooms, local) {
   const models = availableModels();
-  const scribe = Boolean(process.env.ELEVENLABS_API_KEY);
-  let problem = '';
-  if (!scribe) problem = howToAdd('ELEVENLABS_API_KEY');
-  else if (!models.length) problem = howToAdd('ANTHROPIC_API_KEY');
-  return json(200, { scribe, models, problem, rooms });
+  const services = availableServices();
+  const missing = !services.length ? 'ELEVENLABS_API_KEY' : !models.length ? 'ANTHROPIC_API_KEY' : '';
+  // problem in English; missing and local let the page say it in the reader's language.
+  return json(200, { services, models, problem: missing && howToAdd(missing), missing, local, rooms });
 }
 
-async function scribeToken(howToAdd) {
-  const key = process.env.ELEVENLABS_API_KEY;
-  if (!key) return json(400, { error: howToAdd('ELEVENLABS_API_KEY') });
-  let reply;
+/** A short-lived token for the chosen transcription service. Sent without a body, it's Scribe. */
+async function sttToken(request, howToAdd) {
+  const { service = 'scribe' } = request ? await request.json().catch(() => ({})) : {};
+  if (!SERVICE_IDS.includes(service)) return json(400, { error: 'Bad request' });
   try {
-    reply = await fetch(`${scribeHttp()}/v1/single-use-token/realtime_scribe`, {
-      method: 'POST',
-      headers: { 'xi-api-key': key },
-      signal: AbortSignal.timeout(10_000),
-    });
-  } catch {
-    return json(502, { error: 'Couldn’t reach ElevenLabs. Check the internet connection.' });
+    return json(200, await serviceToken(service, howToAdd));
+  } catch (err) {
+    return json(isRefusal(err) ? 400 : 502, { error: err.message, code: err.code, who: err.who, detail: err.detail });
   }
-  const body = await reply.json().catch(() => ({}));
-  if (!reply.ok) {
-    const why = body.detail?.message || body.detail || `error ${reply.status}`;
-    // 4xx won't fix itself, so the page shows it. 5xx and 429 are worth retrying.
-    const status = reply.status === 429 || reply.status >= 500 ? 502 : 400;
-    return json(status, { error: `ElevenLabs refused the API key: ${why}` });
+}
+
+/** The custom service: one finished sentence of speech in, its text out. */
+async function transcribe(request) {
+  if (!process.env.CUSTOM_STT_URL) return json(400, { error: 'No custom transcription server is set up.', code: 'noCustom' });
+  const audio = await request.arrayBuffer();
+  if (audio.byteLength < 44 || audio.byteLength > 2_000_000) return json(400, { error: 'Bad request' });
+  const query = new URL(request.url).searchParams;
+  const languages = (query.get('languages') || '').split(',').filter((l) => /^[a-z]{2}(-[A-Za-z]{2,4})?$/.test(l)).slice(0, 2);
+  try {
+    return json(200, { text: await transcribeCustom(audio, { languages, prompt: query.get('prompt') || '' }) });
+  } catch (err) {
+    return json(isRefusal(err) ? 400 : 502, { error: err.message, code: err.code, detail: err.detail });
   }
-  return json(200, { token: body.token, url: `${scribeWs()}/v1/speech-to-text/realtime` });
 }
 
 // Streams the translation as one JSON object per line:
@@ -93,7 +93,7 @@ async function translation(request) {
       } catch (err) {
         if (abort.signal.aborted) return; // the line was redone or the page closed
         console.error('Translation failed:', err.message);
-        send({ error: err.message });
+        send({ error: err.message, code: err.code, who: err.who });
         out.close();
       }
     },

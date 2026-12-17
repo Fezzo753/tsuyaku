@@ -28,7 +28,7 @@ try {
 }
 
 const PORT = Number(process.env.PORT) || 4477;
-const options = { howToAdd: (name) => `Add ${name} to the .env file, then restart Tsuyaku.` };
+const options = { local: true, howToAdd: (name) => `Add ${name} to the .env file, then restart Tsuyaku.` };
 
 const sessions = fileStore(path.join(ROOT, 'sessions'));
 

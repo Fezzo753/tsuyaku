@@ -46,6 +46,25 @@ const ABBREVIATIONS = new Set(['mr', 'mrs', 'ms', 'dr', 'prof', 'st', 'vs', 'no'
 
 /** Split into sentences. Joining the pieces gives the text back, spaces and all. */
 export function splitSentences(text) {
+  // "Yeah. OK. So tomorrow…" reads and translates better as one line than three.
+  const lines = [];
+  for (const piece of sentences(text)) {
+    const last = lines.at(-1);
+    if (last !== undefined && isShort(last) && sameScript(last, piece)) lines[lines.length - 1] = last + piece;
+    else lines.push(piece);
+  }
+  return lines.filter((line) => key(line));
+}
+
+/**
+ * When both phones hear both people, each keeps only its own speaker's words:
+ * the sentences in its own language. The other phone keeps the rest.
+ */
+export function ownSpeech(text, pair, side) {
+  return sentences(text).filter((piece) => detectSide(piece, pair, side) === side).join('');
+}
+
+function sentences(text) {
   const pieces = [];
   let start = 0;
   for (const match of text.matchAll(END)) {
@@ -59,15 +78,7 @@ export function splitSentences(text) {
     start = end;
   }
   if (text.slice(start).trim()) pieces.push(text.slice(start));
-
-  // "Yeah. OK. So tomorrow…" reads and translates better as one line than three.
-  const lines = [];
-  for (const piece of pieces) {
-    const last = lines.at(-1);
-    if (last !== undefined && isShort(last) && sameScript(last, piece)) lines[lines.length - 1] = last + piece;
-    else lines.push(piece);
-  }
-  return lines.filter((line) => key(line));
+  return pieces;
 }
 
 const isShort = (text) => text.trim().length + count(text, CJK) * 1.5 < 18;
@@ -81,14 +92,14 @@ export function key(text) {
 /**
  * Match new sentences against the lines already on screen, so that a line
  * whose words didn't change keeps its translation.
- * Returns the lines in their new order; `make(text)` creates the missing ones.
+ * Returns the lines in their new order; `make(text, i)` creates the missing ones.
  */
 export function reconcile(lines, sentences, make) {
   const unused = [...lines];
-  return sentences.map((sentence) => {
+  return sentences.map((sentence, i) => {
     const text = sentence.trim();
     const at = unused.findIndex((line) => key(line.text) === key(text));
-    if (at < 0) return make(text);
+    if (at < 0) return make(text, i);
     const [line] = unused.splice(at, 1);
     line.text = text;
     return line;
@@ -102,29 +113,41 @@ export function reconcile(lines, sentences, make) {
  * seconds straight would see no translation until the end, so a sentence also
  * counts as finished once more words follow it and it has stayed the same
  * between two updates. If the final text differs, the line is redone.
+ *
+ * make(text, startedAt) gets the time each sentence's first words appeared,
+ * which is what puts two people's lines in the order they were said.
  */
 export class Segment {
   constructor(make) {
     this.make = make;
     this.lines = [];
     this.seen = new Set();
+    this.started = [];
   }
+
+  #note(count) {
+    while (this.started.length < count) this.started.push(Date.now());
+  }
+
+  #make = (text, i) => this.make(text, this.started[i] ?? Date.now());
 
   /** Provisional text. Returns whatever isn't a finished line yet. */
   update(text) {
     const pieces = splitSentences(text);
+    this.#note(pieces.length);
     const candidates = pieces.slice(0, -1);
     let stable = 0;
     while (stable < candidates.length && this.seen.has(key(candidates[stable]))) stable++;
     this.seen = new Set(candidates.map(key));
-    if (stable >= this.lines.length) this.lines = reconcile(this.lines, candidates.slice(0, stable), this.make);
+    if (stable >= this.lines.length) this.lines = reconcile(this.lines, candidates.slice(0, stable), this.#make);
     return pieces.slice(this.lines.length).join('').trim();
   }
 
   /** Final text. */
   finish(text) {
     const pieces = splitSentences(text);
-    if (pieces.length) this.lines = reconcile(this.lines, pieces, this.make);
+    this.#note(pieces.length);
+    if (pieces.length) this.lines = reconcile(this.lines, pieces, this.#make);
   }
 }
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { VoiceMeter } from '../public/scribe.js';
+import { VoiceMeter } from '../public/listener.js';
 
 // Loudness of 100 ms chunks: a quiet room is about 0.002, someone talking into the phone 0.05 to 0.2.
 const feed = (meter, level, seconds, owner = true) => {

@@ -14,11 +14,12 @@
 
   "assets": { "directory": "public", "binding": "ASSETS", "run_worker_first": true },
 
-  // Five sign-in attempts a minute from one address, and thirty goes at the
-  // microphone a minute for the guest in a two-device session.
+  // From one address: five sign-in attempts a minute, and ten tries at a join
+  // code. And thirty goes at the microphone a minute for a guest.
   "ratelimits": [
     { "name": "SIGN_IN_LIMIT", "namespace_id": "4477", "simple": { "limit": 5, "period": 60 } },
-    { "name": "GUEST_LIMIT", "namespace_id": "4478", "simple": { "limit": 30, "period": 60 } }
+    { "name": "GUEST_LIMIT", "namespace_id": "4478", "simple": { "limit": 30, "period": 60 } },
+    { "name": "JOIN_LIMIT", "namespace_id": "4479", "simple": { "limit": 10, "period": 60 } }
   ],
 
   // Two-device sessions: one Room each.

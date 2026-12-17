@@ -33,6 +33,9 @@ const POLITENESS = {
   formal: 'Use formal business speech (in Japanese 敬語 with 尊敬語 and 謙譲語 where they fit, in Korean 합쇼체).',
 };
 
+/** An error the page can put into the reader's language, by its code. */
+const fail = (message, code, who) => Object.assign(new Error(message), { code, who });
+
 function allModels() {
   const local = process.env.LOCAL_MODEL_URL && process.env.LOCAL_MODEL && {
     id: process.env.LOCAL_MODEL,
@@ -87,7 +90,7 @@ export async function* translate(input, signal) {
   if (!LANGUAGES[input.from] || !LANGUAGES[input.to]) throw new Error('Unknown language');
 
   const models = allModels();
-  if (!models.length) throw new Error('No translation key is set up yet.');
+  if (!models.length) throw fail('No translation key is set up yet.', 'noTranslationKey');
   const model = models.find((m) => m.id === input.model) || models[0];
   const prompt = buildPrompt({ ...input, text });
 
@@ -113,9 +116,9 @@ async function post(model, { system, user }, signal) {
     try {
       reply = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal });
     } catch (err) {
-      if (err.name === 'TimeoutError') throw new Error(`${model.label} took too long to answer.`);
+      if (err.name === 'TimeoutError') throw fail(`${model.label} took too long to answer.`, 'slow', model.label);
       if (signal.aborted) throw err;
-      throw new Error(`Couldn’t reach ${model.label}.`);
+      throw fail(`Couldn’t reach ${model.label}.`, 'unreachable', model.label);
     }
     if (reply.ok) return reply;
     const busy = reply.status === 429 || reply.status >= 500;
@@ -132,14 +135,14 @@ async function post(model, { system, user }, signal) {
 async function* readAnthropic(reply) {
   for await (const event of sse(reply)) {
     if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') yield event.delta.text;
-    if (event.type === 'message_delta' && event.delta.stop_reason === 'refusal') throw new Error('Claude declined to translate this line. Try another model in Settings.');
-    if (event.type === 'error') throw new Error(event.error?.message || 'The translation was interrupted.');
+    if (event.type === 'message_delta' && event.delta.stop_reason === 'refusal') throw fail('Claude declined to translate this line. Try another model in Settings.', 'declined');
+    if (event.type === 'error') throw event.error?.message ? new Error(event.error.message) : fail('The translation was interrupted.', 'interrupted');
   }
 }
 
 async function* readOpenAI(reply) {
   for await (const event of sse(reply)) {
-    if (event.error) throw new Error(event.error.message || 'The translation was interrupted.');
+    if (event.error) throw event.error.message ? new Error(event.error.message) : fail('The translation was interrupted.', 'interrupted');
     const text = event.choices?.[0]?.delta?.content;
     if (text) yield text;
   }

@@ -97,6 +97,9 @@ body {
 :lang(ko) { font-family: var(--latin), 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif; }
 :lang(zh-Hans) { font-family: var(--latin), 'Microsoft YaHei UI', 'PingFang SC', 'Noto Sans SC', sans-serif; }
 :lang(zh-Hant) { font-family: var(--latin), 'Microsoft JhengHei UI', 'PingFang TC', 'Noto Sans TC', sans-serif; }
+/* Korean wraps between words, as Latin does. Japanese between phrases, where the browser knows how. */
+:lang(ko) { word-break: keep-all; overflow-wrap: break-word; }
+:lang(ja) { word-break: auto-phrase; }
 
 button, select, textarea, input { font: inherit; color: inherit; }
 button { cursor: pointer; }
@@ -438,8 +441,12 @@ body:has(#status:not([hidden])) #talk { padding-bottom: 5.5rem; }
 /* Two devices */
 
 [data-page='code'] { text-align: center; }
+[data-page='code'] p { text-wrap: balance; }
 /* A QR code reads best dark on light, whatever the theme. */
 #qr svg { display: block; width: min(17rem, 60vw, 48dvh); margin: 0.5rem auto 0; padding: 0.4rem; border-radius: 8px; background: #fff; fill: #16225a; }
+#sessions .short-code { margin: 0.1rem 0 0; font-size: 2.6rem; font-weight: 700; letter-spacing: 0.06em; font-variant-numeric: tabular-nums; line-height: 1.2; }
+#sessions .short-code.failed { font-size: 1rem; font-weight: 400; letter-spacing: 0; }
+#join-where { overflow-wrap: anywhere; }
 .linked.person { --mic: 92px; }
 .linked.person #mic { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .linked.person #mic svg { width: 2.5rem; height: 2.5rem; }
@@ -479,7 +486,13 @@ body:has(#status:not([hidden])) #talk { padding-bottom: 5.5rem; }
 #join-languages { display: grid; gap: 0.75rem; width: min(20rem, 100%); }
 #join button { padding: 0.95rem; border: 1.5px solid var(--b-quiet); border-radius: 10px; background: none; font-size: 1.2rem; font-weight: 600; }
 #join #join-saved { max-width: 24rem; color: var(--b-quiet); font-size: 1rem; }
-#join button:first-child { border-color: var(--b-text); background: var(--b-text); color: var(--b-bg); }
+#join :is(#join-languages button:first-child, #join-go) { border-color: var(--b-text); background: var(--b-text); color: var(--b-bg); }
+#join-code { display: grid; gap: 0.75rem; width: min(20rem, 100%); }
+#join-code[hidden] { display: none; }
+#join-code label { font-size: 1.2rem; line-height: 1.5; text-wrap: balance; }
+#join-digits { width: 100%; padding: 0.6rem; border: 1.5px solid var(--b-quiet); border-radius: 10px; background: none; color: inherit; font: inherit; font-size: 2.2rem; font-weight: 700; letter-spacing: 0.3em; text-indent: 0.3em; text-align: center; font-variant-numeric: tabular-nums; }
+#join-digits:focus { border-color: var(--b-text); outline: none; box-shadow: 0 0 0 1.5px var(--b-text); }
+#join #join-problem { font-size: 1rem; font-weight: 600; }
 
 /* Sign in */
 
@@ -497,6 +510,8 @@ body:has(#status:not([hidden])) #talk { padding-bottom: 5.5rem; }
 .sign-in button { width: 100%; margin-top: 1rem; padding: 0.8rem; border: 0; border-radius: 8px; background: var(--panel-text); color: var(--panel-bg); font-weight: 600; }
 .sign-in .problem { display: none; margin: 0 0 1.25rem; padding: 0.7rem 0.9rem; border-radius: 8px; background: var(--accent); color: #1d0603; line-height: 1.4; }
 .sign-in .problem:target { display: block; }
+.sign-in .join-link { display: block; margin-top: 0.75rem; padding: 0.7rem; border: 1.5px solid var(--panel-line); border-radius: 8px; color: var(--panel-text); font-weight: 600; text-align: center; text-decoration: none; line-height: 1.4; }
+.sign-in .join-link:hover { border-color: var(--panel-text); }
 
 /* Phones: the seam turns horizontal, and each person gets half the screen. */
 

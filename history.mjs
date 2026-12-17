@@ -4,7 +4,7 @@
 import { json, sameOrigin } from './api.mjs';
 
 const LANGUAGES = ['en', 'ja', 'zh', 'zh-Hant', 'ko'];
-const KINDS = ['one', 'person', 'remote']; // one device, or two in the same room, or two apart
+const KINDS = ['one', 'person', 'open', 'remote']; // one device, two in the same room (hold to talk, or microphones on), or two apart
 const MOST_LINES = 100; // in one request
 
 export async function history(request, store) {

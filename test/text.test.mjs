@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Segment, detectSide, key, keyterms, splitSentences } from '../public/text.js';
+import { Segment, detectSide, key, keyterms, ownSpeech, splitSentences } from '../public/text.js';
 
 const split = (t) => splitSentences(t).map((s) => s.trim());
 const enja = ['en', 'ja'];
@@ -87,4 +87,34 @@ test('keyterms', () => {
   assert.deepEqual(keyterms('Kenji = ケンジ\n\nShinjuku Gyoen\nKenji'), ['Kenji', 'ケンジ', 'Shinjuku Gyoen']);
   assert.equal(keyterms(Array.from({ length: 150 }, (_, i) => `t${i}`).join('\n')).length, 100);
   assert.equal(key(' Hello, World! '), 'helloworld');
+});
+
+test('each phone keeps only its own speaker’s language', () => {
+  const heard = 'Nice to meet you. はじめまして。よろしくお願いします。 Shall we start?';
+  assert.equal(ownSpeech(heard, ['en', 'ja'], 0), 'Nice to meet you. Shall we start?');
+  assert.equal(ownSpeech(heard, ['en', 'ja'], 1), 'はじめまして。よろしくお願いします。 ');
+  // The guest's phone, with Korean on side 1.
+  assert.equal(ownSpeech('Hello there. 안녕하세요. 반갑습니다', ['en', 'ko'], 1), '안녕하세요. 반갑습니다');
+  // Japanese and Chinese: kana tells them apart.
+  assert.equal(ownSpeech('你好。こんにちは。我们开始吧。', ['ja', 'zh'], 1), '你好。我们开始吧。');
+  // An English name in a Japanese sentence is still Japanese.
+  assert.equal(ownSpeech('Kenjiさんは来ますか？', ['en', 'ja'], 0), '');
+  // Words still being said count too.
+  assert.equal(ownSpeech('So I was thinking', ['en', 'ja'], 1), '');
+});
+
+test('each line knows when its first words appeared', async () => {
+  const made = [];
+  const s = new Segment((text, startedAt) => { made.push([text, startedAt]); return { text }; });
+  const t0 = Date.now();
+  s.update('We could take the train');
+  await new Promise((r) => setTimeout(r, 30));
+  s.update('We could take the train. Or the bus');
+  await new Promise((r) => setTimeout(r, 30));
+  s.update('We could take the train. Or the bus, if it’s raining.');
+  s.update('We could take the train. Or the bus, if it’s raining.');
+  s.finish('We could take the train. Or the bus, if it’s raining.');
+  assert.equal(made.length, 2);
+  assert.ok(made[0][1] - t0 < 15, 'first sentence: when the first partial came');
+  assert.ok(made[1][1] - made[0][1] >= 25, 'second: when it first showed up');
 });

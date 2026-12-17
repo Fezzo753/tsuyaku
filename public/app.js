@@ -1,7 +1,7 @@
-import { Listener } from './scribe.js';
-import { LANGUAGES, Segment, detectSide, keyterms } from './text.js';
+import { Listener } from './listener.js';
+import { LANGUAGES, Segment, detectSide, key, keyterms, ownSpeech } from './text.js';
 import { Link } from './room.js';
-import { WORDS } from './words.js';
+import { WORDS, around, deviceLanguage, language, sayError, setLanguage, t } from './words.js';
 
 // A guest gets here by scanning a code: /join#code.theirLanguage.hostLanguage
 const joining = location.pathname === '/join' ? location.hash.slice(1).split('.') : null;
@@ -28,7 +28,7 @@ const LOOK = {
   theme: 'navy', size: 1, leading: 1, gap: 1, bold: true, liveWords: true,
 };
 const settings = {
-  pair: ['en', 'ja'], deviceId: '', model: '', politeness: 'polite', pause: 1, terms: '',
+  pair: ['en', 'ja'], ui: '', service: '', deviceId: '', model: '', politeness: 'polite', pause: 1, terms: '',
   ...LOOK, custom: null,
   ...store.get('settings', {}),
 };
@@ -41,15 +41,24 @@ const currentPair = () => room?.pair ?? settings.pair;
 
 /* ---------- Lines: one spoken sentence and its translation ---------- */
 
-let lines = [];                     // finished
+let lines = [];                     // finished, in the order they were said
 let segment = new Segment(newLine); // being spoken now
 const everyLine = () => [...lines, ...segment.lines];
+// Linked, both phones tell the time by the session's server, so their lines sort together.
+const now = (local = Date.now()) => local + (room?.clock ?? 0);
 
-function newLine(text) {
+/** Into the finished lines, by when it was said. Two people can overlap, and lines take a moment to cross. */
+function place(line) {
+  let i = lines.length;
+  while (i > 0 && lines[i - 1].at > line.at) i--;
+  lines.splice(i, 0, line);
+}
+
+function newLine(text, startedAt) {
   const last = everyLine().at(-1);
   return {
     id: crypto.randomUUID?.() ?? String(Math.random()),
-    at: Date.now(),
+    at: now(startedAt),
     side: room ? room.me : detectSide(text, settings.pair, last?.side ?? 0),
     pair: [...currentPair()],
     code: room?.code,
@@ -59,19 +68,27 @@ function newLine(text) {
   };
 }
 
-function onPartial(text) {
-  if (room?.mode === 'remote' && !room.talking) room.talking = room.link.sendNow({ t: 'talk', on: true });
+// In person with both microphones on, each phone also hears the other person.
+// It keeps only what's in its own speaker's language.
+const heard = (text) => (room?.mode === 'open' ? ownSpeech(text, room.pair, room.me) : text);
+const showsTalking = () => room && room.mode !== 'person'; // hold to talk says so itself
+
+function onPartial(raw) {
+  const text = heard(raw);
+  if (showsTalking() && text.trim() && !room.talking) room.talking = room.link.sendNow({ t: 'talk', on: true });
   const before = segment.lines;
-  const rest = segment.update(text);
+  // No words yet, only a sign that someone is talking: the custom service's "…".
+  const rest = key(text) ? segment.update(text) : text.trim();
   afterSegmentChange(before, rest);
 }
 
-function onCommit(text) {
-  if (room?.mode === 'remote' && room.talking) room.talking = !room.link.sendNow({ t: 'talk', on: false });
+function onCommit(raw) {
+  const text = heard(raw);
+  if (showsTalking() && room.talking) room.talking = !room.link.sendNow({ t: 'talk', on: false });
   const before = segment.lines;
   segment.finish(text);
   const finished = segment.lines;
-  lines.push(...finished);
+  finished.forEach(place);
   segment = new Segment(newLine);
   afterSegmentChange(before, '', finished);
   if (finished.length) saveLines();
@@ -112,11 +129,11 @@ async function translate(line) {
       }),
     });
     if (reply.status === 401) return location.reload(); // signed out: shows the sign-in page
-    if (!reply.ok) throw new Error((await reply.json()).error);
+    if (!reply.ok) throw new Error(sayError(await reply.json()));
     let out = '';
     let finished = false;
     for await (const msg of jsonLines(reply.body)) {
-      if (msg.error) throw new Error(msg.error);
+      if (msg.error) throw new Error(sayError(msg));
       if (msg.done) finished = true;
       if (msg.text) {
         out += msg.text;
@@ -125,14 +142,14 @@ async function translate(line) {
         shareTranslation(line);
       }
     }
-    if (!finished) throw new Error('The translation was interrupted.');
+    if (!finished) throw new Error(t('interrupted'));
     line.out = line.out.trim();
     line.state = 'done';
   } catch (err) {
     if (abort.signal.aborted) return;
     line.state = 'failed';
     line.out = '';
-    line.problem = err instanceof TypeError ? 'Tsuyaku’s server isn’t answering.' : err.message;
+    line.problem = err instanceof TypeError ? t('serverSilent') : err.message;
   }
   keepingPlace(() => paint(line));
   shareTranslation(line);
@@ -232,16 +249,15 @@ function paint(line) {
   if (line.state === 'failed') {
     const problem = document.createElement('span');
     problem.className = 'problem';
-    problem.lang = 'en';
+    problem.lang = LANGUAGES[language()].tag;
     if (room?.me === 1) {
-      problem.lang = told.lang;
-      problem.append(words().failed);
+      problem.append(t('failed'));
     } else {
       const retry = document.createElement('button');
       retry.type = 'button';
-      retry.textContent = 'Try again';
+      retry.textContent = t('tryAgain');
       retry.onclick = () => translate(line);
-      problem.append(`Couldn’t translate this line. ${line.problem} `, document.createElement('br'), retry);
+      problem.append(`${t('failed')} ${line.problem} `, document.createElement('br'), retry);
     }
     told.replaceChildren(problem);
   } else {
@@ -327,7 +343,7 @@ function showHints() {
     const el = document.createElement('p');
     el.className = 'cell hint';
     el.lang = tag;
-    el.textContent = room ? WORDS[code][room.mode === 'person' ? 'hold' : 'tap'] : hint;
+    el.textContent = room ? WORDS[code][micWord()] : hint;
     el.style.gridRow = viewNow() === 'lines' ? 2 + s : 2;
     side.append(el);
   });
@@ -411,8 +427,8 @@ const listener = new Listener({
       if (!on) showLive('');
       return;
     }
-    $('mic').ariaLabel = on ? 'Stop listening' : 'Start listening';
-    if (next === 'reconnecting') setStatus(`Reconnecting. Keep talking and it will catch up. (${message})`);
+    $('mic').ariaLabel = t(on ? 'stopListening' : 'startListening');
+    if (next === 'reconnecting') setStatus(t('reconnectingTalk', message));
     else if (next === 'stopped' && message) setStatus(message, true);
     else if (!noticeShowing) setStatus();
     if (!on) showLive('');
@@ -421,17 +437,20 @@ const listener = new Listener({
 });
 
 function startListening() {
-  if (!config.scribe) return setStatus(config.problem, true);
+  if (config.loaded && !config.services.length) return setStatus(configProblem(), true);
   setStatus();
   if (session?.ended) beginSession('one');
   return listener.start(sessionOptions());
 }
 const sessionOptions = () => ({
+  // In a two-device session, both phones use the host's choice.
+  service: room ? room.service ?? 'scribe' : settings.service || config.services[0]?.id || 'scribe',
   deviceId: settings.deviceId,
   pause: settings.pause,
   keyterms: keyterms(settings.terms),
   onCall: room?.mode === 'remote',
-  languages: (room ? [room.pair[room.me]] : settings.pair).map((code) => code.split('-')[0]),
+  // Own phone, own language. Both when both microphones stay on, so the other person comes out in their own script.
+  languages: room ? [room.pair[room.me], ...(room.mode === 'open' ? [room.pair[1 - room.me]] : [])] : [...settings.pair],
 });
 /** Scribe fixes these when a session opens, so a change means opening a new one. */
 async function changeSession(change) {
@@ -461,6 +480,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 const byHand = () => room?.mode === 'person'; // hold to talk
+const micWord = () => ({ person: 'hold', open: 'open' })[room.mode] ?? 'tap';
 $('mic').onclick = () => { if (!byHand()) toggle(); };
 document.addEventListener('keydown', (e) => {
   if (e.code !== 'Space' || document.querySelector('dialog[open]')) return;
@@ -531,9 +551,8 @@ function showDisplay() {
   $('live-words').checked = s.liveWords;
   showColours();
 
-  const w = words();
   const other = LANGUAGES[currentPair()[view === 'a' ? 1 : 0]].label;
-  $('swap').title = joining ? w.swap : { both: 'Swap sides', lines: 'Swap the order' }[view] ?? `Show ${other}`;
+  $('swap').title = { both: t('swapSides'), lines: t('swapOrder') }[view] ?? t('showLanguage', other);
   $('swap').ariaLabel = $('swap').title;
 }
 
@@ -631,16 +650,23 @@ tabs.forEach((tab, i) => {
   };
 });
 
-/** Labels on the dock and in Display, in English for the owner and the guest's language for a guest. */
-function labelDisplay(lang) {
-  const w = WORDS[lang];
-  for (const el of document.querySelectorAll('#dock [data-w], #display [data-w]')) el.textContent = w[el.dataset.w];
-  document.querySelectorAll('#display [data-w]').forEach((el) => { if (lang !== 'en') el.lang = LANGUAGES[lang].tag; });
+/** The whole app in one language: the owner's choice, or the guest's language. */
+function speak(lang) {
+  setLanguage(lang);
+  root.lang = LANGUAGES[language()].tag;
+  for (const el of document.querySelectorAll('[data-t]')) el.textContent = t(el.dataset.t);
+  for (const el of document.querySelectorAll('[data-t-label]')) el.ariaLabel = t(el.dataset.tLabel);
+  $('or-open').replaceChildren(...around('orOpen', 'address', make('b', { id: 'join-where', textContent: `${location.host}/join` })));
   const [a, b] = currentPair().map((code) => LANGUAGES[code].label);
   document.querySelectorAll('[data-colour]').forEach((input) => {
     const key = input.dataset.colour;
-    input.ariaLabel = key === 'accent' ? w.microphone : `${key[0] === 'a' ? a : b}: ${key.endsWith('Bg') ? w.background : w.textColour}`;
+    input.ariaLabel = key === 'accent' ? t('microphone') : `${key[0] === 'a' ? a : b}: ${t(key.endsWith('Bg') ? 'background' : 'textColour')}`;
   });
+  $('fill').textContent = t(document.fullscreenElement ? 'showBars' : 'hideBars');
+  $('mic').ariaLabel = room ? t(micWord()) : t(listener.active ? 'stopListening' : 'startListening');
+  showPause();
+  if (config.loaded) { showModels(); showServices(); }
+  showDisplay();
 }
 
 $('fill').hidden = !document.fullscreenEnabled; // iPhones can't, but the home-screen app has no bars anyway
@@ -649,12 +675,12 @@ $('fill').onclick = () => {
   else document.documentElement.requestFullscreen().catch(() => {});
 };
 document.addEventListener('fullscreenchange', () => {
-  $('fill').textContent = document.fullscreenElement ? 'Show the browser’s bars' : 'Hide the browser’s bars';
+  $('fill').textContent = t(document.fullscreenElement ? 'showBars' : 'hideBars');
 });
 
 /* ---------- What the server offers ---------- */
 
-let config = { loaded: false, scribe: true, models: [], problem: '' };
+let config = { loaded: false, services: [], models: [], problem: '' };
 let loading = null; // so that two callers share one attempt
 const loadConfig = () => (loading ??= askServer().finally(() => { loading = null; }));
 
@@ -669,14 +695,31 @@ async function askServer() {
     } catch { /* offline for a moment */ }
   }
   showModels();
+  showServices();
   $('two-devices').hidden = !config.rooms;
-  if (!config.loaded) setStatus('Couldn’t reach Tsuyaku’s server. Check the connection, then refresh the page.', true);
-  else if (config.problem) setStatus(config.problem, true);
+  if (!config.loaded) setStatus(t('cantReachServer'), true);
+  else if (config.problem) setStatus(configProblem(), true);
 }
+
+/** A key that isn't set up yet, in the reader's language. */
+function configProblem() {
+  return sayError({ error: config.problem, code: config.missing && 'missingKey', who: config.missing, local: config.local });
+}
+
+function showServices() {
+  const { services, loaded } = config;
+  const empty = t(loaded ? 'noTranscriptionKey' : 'cantLoadList');
+  const named = ({ id, label, model }) => new Option(label || `${t('custom')}: ${model}`, id);
+  $('service').replaceChildren(...(services.length ? services.map(named) : [new Option(empty, '')]));
+  if (services.length && !services.some((s) => s.id === settings.service)) settings.service = services[0].id;
+  $('service').value = services.length ? settings.service : '';
+  $('custom-note').hidden = $('service').value !== 'custom';
+}
+$('service').onchange = () => { $('custom-note').hidden = $('service').value !== 'custom'; };
 
 function showModels() {
   const { models, loaded } = config;
-  const empty = loaded ? 'No translation key yet' : 'Couldn’t load the list';
+  const empty = t(loaded ? 'noTranslationKey' : 'cantLoadList');
   $('model').replaceChildren(...(models.length ? models.map(({ id, label }) => new Option(label, id)) : [new Option(empty, '')]));
   if (models.length && !models.some((m) => m.id === settings.model)) settings.model = models[0].id;
   $('model').value = models.length ? settings.model : '';
@@ -722,12 +765,14 @@ function showPair() {
 }
 
 $('open-settings').onclick = async () => {
-  if (config.models.length) showModels();
+  if (config.models.length && config.services.length) { showModels(); showServices(); }
   else { // keys may have been added since the page opened
     config.loaded = false;
-    $('model').replaceChildren(new Option('Loading…', ''));
+    $('model').replaceChildren(new Option(t('loading'), ''));
+    $('service').replaceChildren(new Option(t('loading'), ''));
     loadConfig();
   }
+  $('ui').value = language();
   $('politeness').value = settings.politeness;
   $('pause').value = settings.pause;
   $('terms').value = settings.terms;
@@ -737,16 +782,29 @@ $('open-settings').onclick = async () => {
   const devices = (await navigator.mediaDevices?.enumerateDevices().catch(() => [])) ?? [];
   // Names stay hidden until the microphone has been allowed once.
   const mics = devices.filter((d) => d.kind === 'audioinput' && d.label && !['default', 'communications'].includes(d.deviceId));
-  $('device').replaceChildren(new Option('Default microphone', ''), ...mics.map((d) => new Option(d.label, d.deviceId)));
+  $('device').replaceChildren(new Option(t('defaultMic'), ''), ...mics.map((d) => new Option(d.label, d.deviceId)));
   $('device').value = settings.deviceId;
   if ($('device').selectedIndex < 0) $('device').value = '';
 };
 
-const showPause = () => { $('pause-value').textContent = `${Number($('pause').value).toFixed(1)} seconds`; };
+function showPause() { $('pause-value').textContent = t('seconds', Number($('pause').value || settings.pause).toFixed(1)); }
 $('pause').oninput = showPause;
+
+// The app's own language. Unless chosen, the device's.
+for (const [code, { label, tag }] of Object.entries(LANGUAGES)) {
+  const option = new Option(label, code);
+  option.lang = tag;
+  $('ui').add(option);
+}
+$('ui').onchange = () => {
+  settings.ui = $('ui').value;
+  saveSettings();
+  speak(settings.ui);
+};
 
 $('settings').addEventListener('close', () => {
   changeSession(() => Object.assign(settings, {
+    service: $('service').value || settings.service,
     deviceId: $('device').value,
     model: $('model').value || settings.model,
     politeness: $('politeness').value,
@@ -762,7 +820,7 @@ $('settings').addEventListener('click', (e) => { if (e.target === $('settings'))
 // Both phones hold the same lines, on the same sides: the host's speech is side
 // 0 and the guest's side 1. Each shows its owner's language unless told otherwise.
 
-const words = () => WORDS[room?.me === 1 ? room.pair[1] : 'en'];
+const words = () => WORDS[language()];
 
 function deviceId() {
   let id = store.get('device', '');
@@ -773,15 +831,15 @@ function deviceId() {
   return id;
 }
 
-async function enterRoom({ code, me, langs, mode }) {
+async function enterRoom({ code, me, langs, mode, service }) {
   if (listener.active) await listener.stop();
   room = {
-    code, me, mode, pair: langs, view: 'ab'[me], swapped: false,
+    code, me, mode, service, pair: langs, view: 'ab'[me], swapped: false,
     here: [me === 0, me === 1], offline: false,
     talking: false, claiming: false, locked: false, theyTalk: false,
   };
   root.classList.add('linked', mode);
-  $('mic').ariaLabel = words()[mode === 'person' ? 'hold' : 'tap'];
+  $('mic').ariaLabel = t(micWord());
   showPair();
   showDisplay();
   keepAwake(true);
@@ -817,7 +875,7 @@ function leaveRoom(why) {
   link.close();
   listener.close();
   room = null;
-  root.classList.remove('linked', 'person', 'remote', 'mic-locked');
+  root.classList.remove('linked', 'person', 'open', 'remote', 'mic-locked');
   clearInterval(quietWatch);
   document.body.className = '';
   keepAwake(false);
@@ -825,29 +883,32 @@ function leaveRoom(why) {
     lines = [];
     segment = new Segment(newLine);
     layOut();
-    showJoin(WORDS[pair[1]][why], LANGUAGES[pair[1]].tag);
+    showJoin(WORDS[pair[1]][why], pair[1]);
     return;
   }
   store.set('room', null);
   session.ended = true; // whatever is said next is a new conversation
   saveLines();
   if ($('sessions').open) $('sessions').close();
-  $('mic').ariaLabel = 'Start listening';
+  $('mic').ariaLabel = t('startListening');
   showLive('');
   showPair();
   showDisplay();
-  setStatus(why === 'elsewhere' ? 'This session is open in another tab.' : 'The session has ended. It’s saved in Sessions.');
-  setTimeout(() => { if ($('status').textContent.includes('session')) setStatus(); }, 5000);
+  const note = t(why === 'elsewhere' ? 'elsewhere' : 'sessionEnded');
+  setStatus(note);
+  setTimeout(() => { if ($('status').textContent === note) setStatus(); }, 5000);
 }
 
-function onHello({ me, langs, mode, here, lines: theirs }) {
-  Object.assign(room, { me, mode, pair: langs, offline: false });
+function onHello({ me, langs, mode, service, here, lines: theirs, now: serverNow }) {
+  // Off by the time the message took to arrive, but that's the same for both phones.
+  if (Number.isFinite(serverNow)) room.clock = serverNow - Date.now();
+  Object.assign(room, { me, mode, pair: langs, offline: false, service: service ?? room.service });
   showPair();
   for (const line of theirs) mergeLine(line);
-  // The server saw everything in order, whatever this phone missed. Newer lines of ours come last.
-  const order = new Map(theirs.map(({ id }, i) => [id, i]));
-  const rank = (line) => (line.code === room.code ? order.get(line.id) ?? Infinity : -1);
-  lines.sort((a, b) => Math.sign(rank(a) - rank(b)) || 0);
+  // The server has everything, whatever this phone missed, with the time each was said.
+  const order = new Map(theirs.map(({ id, at }) => [id, at]));
+  const when = (line) => (line.code === room.code ? order.get(line.id) ?? line.at : -Infinity);
+  lines.sort((a, b) => when(a) - when(b));
   keepingPlace(() => { layOut(); showLive(); });
   saveLines();
   onHere({ here });
@@ -883,7 +944,7 @@ function mergeLine({ id, side, text, at, out = '', failed = 0 }) {
   if (segment.lines.includes(line)) return; // still being said here: ours is newer
   if (!line) {
     line = { id, at, side, pair: [...room.pair], code: room.code, text, out: '', state: 'new', shared: text };
-    lines.push(line);
+    place(line);
   } else if (line.text !== text) {
     Object.assign(line, { text, out: '', state: 'new' });
   }
@@ -899,7 +960,7 @@ function shareLines(before, now) {
   for (const line of now) {
     if (line.shared === line.text) continue;
     line.shared = line.text;
-    room.link.send({ t: 'line', id: line.id, text: line.text });
+    room.link.send({ t: 'line', id: line.id, text: line.text, at: line.at });
   }
 }
 
@@ -984,17 +1045,28 @@ $('mic').addEventListener('contextmenu', (e) => { if (byHand()) e.preventDefault
 
 /* The guest's side: one screen to choose a language, then straight in */
 
-function showJoin(ending, tag) {
+let joinLang = 'en'; // the join screen's language, before anyone has chosen one
+function showJoin(ending, lang) {
   const [code, theirs, host, mode] = joining;
   const usable = /^[\w-]{22}$/.test(code) && LANGUAGES[theirs] && LANGUAGES[host];
-  const note = ending ?? (usable ? WORDS[theirs].choose : WORDS.en.ended);
+  const choosing = usable && !ending;
+  joinLang = lang ?? (choosing ? theirs : deviceLanguage());
+  const w = WORDS[joinLang];
   $('join').hidden = false;
-  $('join-note').textContent = note;
-  $('join-note').lang = tag ?? (usable ? LANGUAGES[theirs].tag : 'en');
-  $('join-saved').textContent = ending || !usable ? '' : WORDS[theirs].saved;
-  $('join-saved').lang = $('join-note').lang;
+  $('join').lang = LANGUAGES[joinLang].tag;
+  // No code yet: a box to type one. A code that's over: say so, and the box for the next.
+  $('join-note').textContent = ending ?? (choosing ? w.choose : code ? w.ended : '');
+  $('join-note').hidden = !$('join-note').textContent;
+  $('join-saved').textContent = choosing ? w.saved : '';
   $('join-languages').replaceChildren();
-  if (ending || !usable) return;
+  $('join-code').hidden = choosing;
+  if (!choosing) {
+    $('join-digits-label').textContent = w.enterCode;
+    $('join-go').textContent = w.join;
+    $('join-problem').hidden = true;
+    if (!ending) $('join-digits').focus();
+    return;
+  }
   for (const lang of [theirs, ...Object.keys(LANGUAGES).filter((l) => l !== theirs && l !== host)]) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -1003,18 +1075,46 @@ function showJoin(ending, tag) {
     button.onclick = () => {
       $('join').hidden = true;
       speakGuests(lang);
-      enterRoom({ code, me: 1, langs: [host, lang], mode: mode === 'remote' ? 'remote' : 'person' });
+      enterRoom({ code, me: 1, langs: [host, lang], mode: ['remote', 'open'].includes(mode) ? mode : 'person' });
       if (byHand()) listener.prepare(sessionOptions()); // asks for the microphone now, not mid-sentence
     };
     $('join-languages').append(button);
   }
 }
 
-/** Put the few controls a guest has into their language. */
-function speakGuests(lang) {
-  root.lang = LANGUAGES[lang].tag;
-  labelDisplay(lang);
+let looking = false;
+async function joinWithCode() {
+  const short = $('join-digits').value.replace(/\D/g, '');
+  if (short.length !== 6 || looking) return;
+  looking = true;
+  $('join-problem').hidden = true;
+  let problem = 'noServer';
+  try {
+    const reply = await fetch('/api/join', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ short }) });
+    if (reply.ok) {
+      const { code, langs, mode } = await reply.json();
+      joining.splice(0, Infinity, code, langs[1], langs[0], mode);
+      history.replaceState(null, '', `/join#${joining.join('.')}`);
+      $('join-digits').value = '';
+      return showJoin();
+    }
+    problem = reply.status === 429 ? 'tooMany' : 'wrongCode';
+  } catch { /* offline */ } finally {
+    looking = false;
+  }
+  $('join-problem').textContent = WORDS[joinLang][problem];
+  $('join-problem').hidden = false;
+  $('join-digits').select();
 }
+$('join-code').onsubmit = (e) => { e.preventDefault(); joinWithCode(); };
+$('join-digits').oninput = () => {
+  const digits = $('join-digits').value.replace(/\D/g, '').slice(0, 6);
+  if (digits !== $('join-digits').value) $('join-digits').value = digits;
+  if (digits.length === 6) joinWithCode(); // no need to press Join
+};
+
+/** Everything a guest sees, in their language. */
+const speakGuests = speak;
 
 /* ---------- Sessions: what's being said now, and everything said before ---------- */
 
@@ -1105,16 +1205,19 @@ $('sessions').addEventListener('click', (e) => { if (e.target === $('sessions'))
 for (const button of document.querySelectorAll('#sessions .close')) button.onclick = () => $('sessions').close();
 for (const button of document.querySelectorAll('#sessions .to-list')) button.onclick = showList;
 
-const clock = (t) => new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-function day(t) {
-  const date = new Date(t);
-  const daysAgo = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 86_400_000);
-  if (daysAgo === 0) return 'Today';
-  if (daysAgo === 1) return 'Yesterday';
+const locale = () => LANGUAGES[language()].tag;
+const clock = (time) => new Date(time).toLocaleTimeString(locale(), { hour: 'numeric', minute: '2-digit' });
+function day(time) {
+  const date = new Date(time);
+  const daysAgo = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(time).setHours(0, 0, 0, 0)) / 86_400_000);
+  if (daysAgo === 0) return t('today');
+  if (daysAgo === 1) return t('yesterday');
   const sameYear = date.getFullYear() === new Date().getFullYear();
-  return date.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', ...(!sameYear && { year: 'numeric' }) });
+  return date.toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long', ...(!sameYear && { year: 'numeric' }) });
 }
-const about = ({ kind, count }) => `${count} ${count === 1 ? 'line' : 'lines'}${{ person: ', two devices in person', remote: ', two devices remotely' }[kind] ?? ''}`;
+const KINDS = { person: 'kindPerson', open: 'kindOpen', remote: 'kindRemote' };
+const listed = (...parts) => parts.filter(Boolean).join(t('comma'));
+const about = ({ kind, count }) => listed(t('lineCount', count), KINDS[kind] && t(KINDS[kind]));
 
 function make(tag, props, ...children) {
   const el = Object.assign(document.createElement(tag), props);
@@ -1125,8 +1228,8 @@ function make(tag, props, ...children) {
 async function showList() {
   turnTo('list');
   $('room-now').hidden = !room;
-  if (room) $('room-now-text').textContent = room.here[1] ? 'Two devices are connected.' : 'Waiting for the other device.';
-  if (!$('past-list').children.length) $('past-list').replaceChildren(make('p', { className: 'help', textContent: 'Loading…' }));
+  if (room) $('room-now-text').textContent = t(room.here[1] ? 'twoConnected' : 'waitingOther');
+  if (!$('past-list').children.length) $('past-list').replaceChildren(make('p', { className: 'help', textContent: t('loading') }));
   await upload();
   let sessions;
   try {
@@ -1135,7 +1238,7 @@ async function showList() {
     if (!reply.ok) throw new Error();
     ({ sessions } = await reply.json());
   } catch {
-    $('past-list').replaceChildren(make('p', { className: 'help', textContent: 'Couldn’t load your saved sessions. Check the connection, then try again.' }));
+    $('past-list').replaceChildren(make('p', { className: 'help', textContent: t('cantLoadSessions') }));
     return;
   }
   const list = [];
@@ -1145,12 +1248,12 @@ async function showList() {
       heading = day(past.started);
       list.push(make('h2', { textContent: heading }));
     }
-    const now = past.id === session.id && lines.length ? ', on screen now' : '';
+    const now = past.id === session.id && lines.length && t('onScreen');
     list.push(make('button', { type: 'button', className: 'past', onclick: () => showPast(past.id) },
       make('b', { textContent: past.first }),
-      make('span', { textContent: `${clock(past.started)}, ${about(past)}${now}` })));
+      make('span', { textContent: listed(clock(past.started), about(past), now) })));
   }
-  if (!list.length) list.push(make('p', { className: 'help', textContent: 'Nothing saved yet. Everything you say is kept here.' }));
+  if (!list.length) list.push(make('p', { className: 'help', textContent: t('nothingSaved') }));
   $('past-list').replaceChildren(...list);
 }
 
@@ -1163,14 +1266,14 @@ async function showPast(id) {
     if (!reply.ok) throw new Error();
   } catch { return showList(); }
   past = found;
-  $('past-title').textContent = `${day(past.started)}, ${clock(past.started)}`;
+  $('past-title').textContent = listed(day(past.started), clock(past.started));
   $('past-about').textContent = about({ kind: past.kind, count: past.lines.length });
   $('past-lines').replaceChildren(...past.lines.map(({ at, side, pair, text, out }) => make('li', {},
     make('time', { textContent: clock(at) }),
     make('p', { lang: LANGUAGES[pair[side]].tag, textContent: text }),
-    make('p', { lang: LANGUAGES[pair[1 - side]].tag, textContent: out || '(not translated)' }))));
+    make('p', { lang: LANGUAGES[pair[1 - side]].tag, textContent: out || t('notTranslated') }))));
   $('past-delete').classList.remove('sure');
-  $('past-delete').textContent = 'Delete';
+  $('past-delete').textContent = t('delete');
   $('past-continue').hidden = past.id === session.id;
   turnTo('past');
 }
@@ -1178,7 +1281,7 @@ async function showPast(id) {
 $('past-delete').onclick = async () => {
   if (!$('past-delete').classList.contains('sure')) {
     $('past-delete').classList.add('sure');
-    $('past-delete').textContent = 'Delete for good?';
+    $('past-delete').textContent = t('deleteSure');
     return;
   }
   if (past.id === session.id) {
@@ -1219,10 +1322,10 @@ $('past-download').onclick = () => {
     const d = new Date(at);
     const time = [d.getHours(), d.getMinutes(), d.getSeconds()].map(two).join(':');
     const [from, to] = [pair[side], pair[1 - side]].map((code) => LANGUAGES[code].label);
-    return `**${time} ${from}:** ${text}  \n${to}: ${out || '(not translated)'}\n`;
+    return `**${time} ${from}:** ${text}  \n${to}: ${out || t('notTranslated')}\n`;
   }).join('\n');
   const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([`# Conversation, ${date}\n\n${body}`], { type: 'text/markdown' }));
+  link.href = URL.createObjectURL(new Blob([`# ${t('conversation', date)}\n\n${body}`], { type: 'text/markdown' }));
   link.download = `conversation-${date}-${two(start.getHours())}${two(start.getMinutes())}.md`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
@@ -1249,7 +1352,8 @@ $('start-session').onclick = async () => {
   const problem = (text) => { $('new-problem').textContent = text; $('new-problem').hidden = false; };
   const langs = [$('mine').value, $('theirs').value];
   const mode = chosen('where');
-  if (langs[0] === langs[1]) return problem('Choose two different languages.');
+  const { service } = sessionOptions();
+  if (langs[0] === langs[1]) return problem(t('twoLanguages'));
 
   let code;
   if (chosen('devices') === 'two') {
@@ -1258,14 +1362,14 @@ $('start-session').onclick = async () => {
       const reply = await fetch('/api/room', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ device: deviceId(), langs, mode }),
+        body: JSON.stringify({ device: deviceId(), langs, mode, service }),
       });
       if (reply.status === 401) return location.reload();
       const answer = await reply.json();
-      if (!reply.ok) throw new Error(answer.error);
+      if (!reply.ok) throw new Error(sayError(answer));
       ({ code } = answer);
     } catch (err) {
-      return problem(`Couldn’t start the session. ${err instanceof TypeError ? 'Check the connection.' : err.message}`);
+      return problem(t('cantStart', err instanceof TypeError ? t('checkConnection') : err.message));
     } finally {
       $('start-session').disabled = false;
     }
@@ -1280,8 +1384,8 @@ $('start-session').onclick = async () => {
   showDisplay();
   setStatus();
   if (!code) return $('sessions').open && $('sessions').close();
-  store.set('room', { code, langs, mode });
-  await enterRoom({ code, me: 0, langs, mode });
+  store.set('room', { code, langs, mode, service });
+  await enterRoom({ code, me: 0, langs, mode, service });
   showCode();
   if (!$('sessions').open) $('sessions').showModal();
 };
@@ -1291,18 +1395,36 @@ $('end-room').onclick = () => { room.link.sendNow({ t: 'end' }); leaveRoom('ende
 const joinAddress = () => `${location.origin}/join#${[room.code, room.pair[1], room.pair[0], room.mode].join('.')}`;
 async function showCode() {
   turnTo('code');
+  $('short-code').textContent = '';
+  newShortCode();
   const { encode } = await import('./vendor/uqr.js');
   const { data, size } = encode(joinAddress(), { ecc: 'M', border: 2 });
   const squares = data.flatMap((row, y) => row.map((dark, x) => (dark ? `M${x} ${y}h1v1h-1z` : ''))).join('');
-  $('qr').innerHTML = `<svg viewBox="0 0 ${size} ${size}" role="img" aria-label="QR code"><path d="${squares}"/></svg>`;
+  $('qr').innerHTML = `<svg viewBox="0 0 ${size} ${size}" role="img" aria-label="${t('qrCode')}"><path d="${squares}"/></svg>`;
 }
 $('show-code').onclick = showCode;
+
+/** Every time the code page opens, a new number: the last one may have been used. */
+async function newShortCode() {
+  const { code } = room;
+  let shown = t('noNumber');
+  try {
+    const reply = await fetch('/api/join-code', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }) });
+    if (reply.status === 401) return location.reload();
+    const { short } = await reply.json();
+    if (reply.ok) shown = `${short.slice(0, 3)} ${short.slice(3)}`;
+  } catch { /* offline: the message above */ }
+  if (room?.code === code && onPage('code')) {
+    $('short-code').textContent = shown;
+    $('short-code').classList.toggle('failed', !/^\d/.test(shown));
+  }
+}
 $('copy-link').onclick = async () => {
   try {
     await navigator.clipboard.writeText(joinAddress());
-    $('copy-link').textContent = 'Copied';
-  } catch { $('copy-link').textContent = 'Couldn’t copy the link'; }
-  setTimeout(() => { $('copy-link').textContent = 'Copy link instead'; }, 2000);
+    $('copy-link').textContent = t('copied');
+  } catch { $('copy-link').textContent = t('cantCopy'); }
+  setTimeout(() => { $('copy-link').textContent = t('copyLink'); }, 2000);
 };
 
 /* ---------- Start ---------- */
@@ -1318,9 +1440,10 @@ function restore(saved) {
 showDisplay(); // colours first, so the guest's join screen has them too
 if (joining) {
   root.classList.add('guest');
+  speak(deviceLanguage()); // until they choose theirs
   showJoin();
 } else {
-  labelDisplay('en');
+  speak(settings.ui || deviceLanguage());
   const unfinished = store.get('room', null);
   lines = restore(store.get('lines', []));
   leftovers = store.get('leftovers', []).map((past) => ({ ...past, lines: restore(past.lines) }));

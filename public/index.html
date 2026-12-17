@@ -23,11 +23,11 @@
     <div class="dock-one">
       <button type="button" id="open-settings">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg>
-        <span>Settings</span>
+        <span data-t="settings">Settings</span>
       </button>
       <button type="button" id="open-display" popovertarget="display">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M12 5v14"/></svg>
-        <span id="display-label" data-w="display">Display</span>
+        <span id="display-label" data-t="display">Display</span>
       </button>
     </div>
 
@@ -38,130 +38,133 @@
     <div class="dock-two">
       <button type="button" id="swap">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14m-4-4 4 4-4 4M19 16H5m4-4-4 4 4 4"/></svg>
-        <span id="swap-label" data-w="swap">Swap</span>
+        <span id="swap-label" data-t="swap">Swap</span>
       </button>
       <button type="button" id="open-sessions">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.4M3.5 3.5v5h5M12 7.5V12l3 2"/></svg>
-        <span>Sessions</span>
+        <span data-t="sessions">Sessions</span>
       </button>
     </div>
 
     <p id="status" role="status" hidden></p>
   </div>
 
-  <div id="display" class="panel" popover aria-label="Display">
+  <div id="display" class="panel" popover aria-label="Display" data-t-label="display">
     <div class="tabs" role="tablist">
-      <button type="button" role="tab" id="t-layout" aria-controls="tab-layout" aria-selected="true" data-w="layout">Layout</button>
-      <button type="button" role="tab" id="t-text" aria-controls="tab-text" aria-selected="false" tabindex="-1" data-w="text">Text</button>
-      <button type="button" role="tab" id="t-colours" aria-controls="tab-colours" aria-selected="false" tabindex="-1" data-w="colours">Colours</button>
+      <button type="button" role="tab" id="t-layout" aria-controls="tab-layout" aria-selected="true" data-t="layout">Layout</button>
+      <button type="button" role="tab" id="t-text" aria-controls="tab-text" aria-selected="false" tabindex="-1" data-t="text">Text</button>
+      <button type="button" role="tab" id="t-colours" aria-controls="tab-colours" aria-selected="false" tabindex="-1" data-t="colours">Colours</button>
     </div>
 
     <section id="tab-layout" role="tabpanel" aria-labelledby="t-layout">
       <fieldset class="views">
-        <legend data-w="show">Show</legend>
+        <legend data-t="show">Show</legend>
         <label><input type="radio" name="view" value="a"><span class="thumb thumb-a"></span><span class="name"></span></label>
-        <label><input type="radio" name="view" value="both"><span class="thumb thumb-both"></span><span class="name" data-w="split">Split</span></label>
-        <label><input type="radio" name="view" value="lines"><span class="thumb thumb-lines"><i></i><i></i></span><span class="name" data-w="lines">Line by line</span></label>
+        <label><input type="radio" name="view" value="both"><span class="thumb thumb-both"></span><span class="name" data-t="split">Split</span></label>
+        <label><input type="radio" name="view" value="lines"><span class="thumb thumb-lines"><i></i><i></i></span><span class="name" data-t="lines">Line by line</span></label>
         <label><input type="radio" name="view" value="b"><span class="thumb thumb-b"></span><span class="name"></span></label>
       </fieldset>
-      <p class="help" id="tap-help" data-w="tapHelp">Tap a line to see it in the other language.</p>
-      <label class="check" id="first-field"><input id="first" type="checkbox"> <span data-w="first">Translation above the original</span></label>
-      <label class="check" id="flip-field"><input id="flip" type="checkbox"> Turn the top half around, for someone sitting opposite</label>
+      <p class="help" id="tap-help" data-t="tapHelp">Tap a line to see it in the other language.</p>
+      <label class="check" id="first-field"><input id="first" type="checkbox"> <span data-t="first">Translation above the original</span></label>
+      <label class="check" id="flip-field"><input id="flip" type="checkbox"> <span data-t="flip">Turn the top half around, for someone sitting opposite</span></label>
 
       <div class="host-only">
-        <label for="lang-a">Languages</label>
+        <label for="lang-a" data-t="languages">Languages</label>
         <div class="pair">
           <select id="lang-a"></select>
-          <select id="lang-b" aria-label="Second language"></select>
+          <select id="lang-b" aria-label="Second language" data-t-label="secondLanguage"></select>
         </div>
-        <button type="button" id="fill">Hide the browser’s bars</button>
+        <button type="button" id="fill" data-t="hideBars">Hide the browser’s bars</button>
       </div>
     </section>
 
     <section id="tab-text" role="tabpanel" aria-labelledby="t-text" hidden>
-      <label for="size"><span data-w="size">Text size</span> <output id="size-value" for="size"></output></label>
+      <label for="size"><span data-t="size">Text size</span> <output id="size-value" for="size"></output></label>
       <input id="size" type="range" min="0.5" max="2.5" step="0.05">
-      <label for="leading"><span data-w="leading">Line height</span> <output id="leading-value" for="leading"></output></label>
+      <label for="leading"><span data-t="leading">Line height</span> <output id="leading-value" for="leading"></output></label>
       <input id="leading" type="range" min="0.8" max="1.6" step="0.05">
-      <label for="gap"><span data-w="gap">Space between sentences</span> <output id="gap-value" for="gap"></output></label>
+      <label for="gap"><span data-t="gap">Space between sentences</span> <output id="gap-value" for="gap"></output></label>
       <input id="gap" type="range" min="0" max="3" step="0.1">
-      <label class="check"><input id="bold" type="checkbox"> <span data-w="bold">Translations in bold</span></label>
-      <label class="check"><input id="live-words" type="checkbox"> <span data-w="liveWords">Show words while they’re being said</span></label>
+      <label class="check"><input id="bold" type="checkbox"> <span data-t="bold">Translations in bold</span></label>
+      <label class="check"><input id="live-words" type="checkbox"> <span data-t="liveWords">Show words while they’re being said</span></label>
     </section>
 
     <section id="tab-colours" role="tabpanel" aria-labelledby="t-colours" hidden>
       <fieldset class="themes">
-        <legend class="visually-hidden" data-w="colours">Colours</legend>
-        <label><input type="radio" name="theme" value="navy"><span class="swatch" data-theme="navy"><i></i><i></i></span><span class="name" data-w="navy">Navy</span></label>
-        <label><input type="radio" name="theme" value="dark"><span class="swatch" data-theme="dark"><i></i><i></i></span><span class="name" data-w="dark">Dark</span></label>
-        <label><input type="radio" name="theme" value="light"><span class="swatch" data-theme="light"><i></i><i></i></span><span class="name" data-w="light">Light</span></label>
-        <label><input type="radio" name="theme" value="contrast"><span class="swatch" data-theme="contrast"><i></i><i></i></span><span class="name" data-w="contrast">High contrast</span></label>
-        <label><input type="radio" name="theme" value="auto"><span class="swatch"><i data-theme="navy"></i><i data-theme="dark"></i></span><span class="name" data-w="auto">Match device</span></label>
-        <label><input type="radio" name="theme" value="custom"><span class="swatch" data-theme="custom" id="custom-swatch"><i></i><i></i></span><span class="name" data-w="custom">Custom</span></label>
+        <legend class="visually-hidden" data-t="colours">Colours</legend>
+        <label><input type="radio" name="theme" value="navy"><span class="swatch" data-theme="navy"><i></i><i></i></span><span class="name" data-t="navy">Navy</span></label>
+        <label><input type="radio" name="theme" value="dark"><span class="swatch" data-theme="dark"><i></i><i></i></span><span class="name" data-t="dark">Dark</span></label>
+        <label><input type="radio" name="theme" value="light"><span class="swatch" data-theme="light"><i></i><i></i></span><span class="name" data-t="light">Light</span></label>
+        <label><input type="radio" name="theme" value="contrast"><span class="swatch" data-theme="contrast"><i></i><i></i></span><span class="name" data-t="contrast">High contrast</span></label>
+        <label><input type="radio" name="theme" value="auto"><span class="swatch"><i data-theme="navy"></i><i data-theme="dark"></i></span><span class="name" data-t="auto">Match device</span></label>
+        <label><input type="radio" name="theme" value="custom"><span class="swatch" data-theme="custom" id="custom-swatch"><i></i><i></i></span><span class="name" data-t="custom">Custom</span></label>
       </fieldset>
       <table class="colours" id="custom-colours" hidden>
-        <thead><tr><td></td><th scope="col" data-w="background">Background</th><th scope="col" data-w="textColour">Text</th></tr></thead>
+        <thead><tr><td></td><th scope="col" data-t="background">Background</th><th scope="col" data-t="textColour">Text</th></tr></thead>
         <tbody>
           <tr><th scope="row" id="colour-a-name"></th><td><input type="color" data-colour="aBg"></td><td><input type="color" data-colour="aText"></td></tr>
           <tr><th scope="row" id="colour-b-name"></th><td><input type="color" data-colour="bBg"></td><td><input type="color" data-colour="bText"></td></tr>
-          <tr><th scope="row" data-w="microphone">Microphone</th><td><input type="color" data-colour="accent"></td><td></td></tr>
+          <tr><th scope="row" data-t="microphone">Microphone</th><td><input type="color" data-colour="accent"></td><td></td></tr>
         </tbody>
       </table>
-      <p class="help" id="hard" data-w="hard" hidden>Some of this text may be hard to read.</p>
+      <p class="help" id="hard" data-t="hard" hidden>Some of this text may be hard to read.</p>
     </section>
 
-    <button type="button" id="reset-display" data-w="reset">Reset display</button>
+    <button type="button" id="reset-display" data-t="reset">Reset display</button>
   </div>
 
-  <dialog id="sessions" class="panel" aria-label="Sessions">
+  <dialog id="sessions" class="panel" aria-label="Sessions" data-t-label="sessionsTitle">
     <div data-page="list">
-      <header><h1>Sessions</h1><button type="button" class="plain close">Close</button></header>
+      <header><h1 data-t="sessionsTitle">Sessions</h1><button type="button" class="plain close" data-t="close">Close</button></header>
       <div class="now" id="room-now" hidden>
         <p id="room-now-text"></p>
-        <button type="button" id="show-code">Show QR code</button>
-        <button type="button" id="end-room">End session</button>
+        <button type="button" id="show-code" data-t="showCode">Show QR code</button>
+        <button type="button" id="end-room" data-t="endSession">End session</button>
       </div>
-      <button type="button" class="main wide" id="new-session">New session</button>
+      <button type="button" class="main wide" id="new-session" data-t="newSession">New session</button>
       <div id="past-list"></div>
     </div>
 
     <div data-page="new" hidden>
-      <header><h1>New session</h1><button type="button" class="plain to-list">Back</button></header>
+      <header><h1 data-t="newSession">New session</h1><button type="button" class="plain to-list" data-t="back">Back</button></header>
       <fieldset class="choices">
-        <legend>How many devices?</legend>
-        <label><input type="radio" name="devices" value="one" checked><span><b>One device</b>Everyone talks to this one.</span></label>
-        <label id="two-devices"><input type="radio" name="devices" value="two"><span><b>Two devices</b>Each person uses their own.</span></label>
+        <legend data-t="howManyDevices">How many devices?</legend>
+        <label><input type="radio" name="devices" value="one" checked><span><b data-t="oneDevice">One device</b><span data-t="oneDeviceNote">Everyone talks to this one.</span></span></label>
+        <label id="two-devices"><input type="radio" name="devices" value="two"><span><b data-t="twoDevices">Two devices</b><span data-t="twoDevicesNote">Each person uses their own.</span></span></label>
       </fieldset>
       <fieldset class="choices" id="where" hidden>
-        <legend>Where is the other person?</legend>
-        <label><input type="radio" name="where" value="person" checked><span><b>In person</b>Hold the microphone to talk, so the two devices don’t pick up the same voice.</span></label>
-        <label><input type="radio" name="where" value="remote"><span><b>Remote</b>The microphones stay on. If you’re also on a call, use headphones.</span></label>
+        <legend data-t="whereOther">Where is the other person?</legend>
+        <label><input type="radio" name="where" value="person" checked><span><b data-t="personHold">In person, hold to talk</b><span data-t="personHoldNote">Hold the microphone to talk, so the two devices don’t pick up the same voice.</span></span></label>
+        <label><input type="radio" name="where" value="open"><span><b data-t="personOpen">In person, microphones on</b><span data-t="personOpenNote">Both stay on. Each device keeps only its own speaker’s language and leaves the other voice to the other device.</span></span></label>
+        <label><input type="radio" name="where" value="remote"><span><b data-t="remote">Remote</b><span data-t="remoteNote">The microphones stay on. If you’re also on a call, use headphones.</span></span></label>
       </fieldset>
       <div class="pair">
-        <div><label for="mine">You speak</label><select id="mine"></select></div>
-        <div><label for="theirs">They speak</label><select id="theirs"></select></div>
+        <div><label for="mine" data-t="youSpeak">You speak</label><select id="mine"></select></div>
+        <div><label for="theirs" data-t="theySpeak">They speak</label><select id="theirs"></select></div>
       </div>
       <p class="problem" id="new-problem" role="alert" hidden></p>
-      <p class="help" id="new-note" hidden>This ends the two-device session you’re in now.</p>
-      <button type="button" class="main wide" id="start-session">Start</button>
+      <p class="help" id="new-note" hidden data-t="endsCurrent">This ends the two-device session you’re in now.</p>
+      <button type="button" class="main wide" id="start-session" data-t="start">Start</button>
     </div>
 
     <div data-page="code" hidden>
-      <header><h1>Scan to join</h1><button type="button" class="plain close">Close</button></header>
+      <header><h1 data-t="inviteTitle">Join from the other device</h1><button type="button" class="plain close" data-t="close">Close</button></header>
       <div id="qr"></div>
-      <p>Point the other device’s camera at this.</p>
-      <button type="button" class="wide" id="copy-link">Copy link instead</button>
-      <p class="help">It works until you end the session, or until this device has been away for 30 minutes. Their transcription and translation use your credit.</p>
+      <p data-t="pointCamera">Point the other device’s camera at this.</p>
+      <p id="or-open"></p>
+      <p class="short-code" id="short-code"></p>
+      <button type="button" class="wide" id="copy-link" data-t="copyLink">Copy link instead</button>
+      <p class="help" data-t="codeHelp">The QR code works until you end the session, or until this device has been away for 30 minutes. The number works once, within 30 minutes. Their transcription and translation use your credit.</p>
     </div>
 
     <div data-page="past" hidden>
-      <header><h1 id="past-title"></h1><button type="button" class="plain to-list">Back</button></header>
+      <header><h1 id="past-title"></h1><button type="button" class="plain to-list" data-t="back">Back</button></header>
       <p class="help" id="past-about"></p>
       <ol id="past-lines"></ol>
       <div class="actions">
-        <button type="button" id="past-delete">Delete</button>
-        <button type="button" id="past-download">Download</button>
-        <button type="button" class="main" id="past-continue">Continue</button>
+        <button type="button" id="past-delete" data-t="delete">Delete</button>
+        <button type="button" id="past-download" data-t="download">Download</button>
+        <button type="button" class="main" id="past-continue" data-t="continue">Continue</button>
       </div>
     </div>
   </dialog>
@@ -169,37 +172,50 @@
   <section id="join" hidden>
     <h1>Tsuyaku</h1>
     <p id="join-note"></p>
+    <form id="join-code" hidden>
+      <label for="join-digits" id="join-digits-label"></label>
+      <input id="join-digits" inputmode="numeric" autocomplete="off" maxlength="7">
+      <p class="problem" id="join-problem" role="alert" hidden></p>
+      <button type="submit" id="join-go"></button>
+    </form>
     <div id="join-languages"></div>
     <p id="join-saved"></p>
   </section>
 
   <dialog id="settings" class="panel" aria-labelledby="settings-title">
     <form method="dialog">
-      <h1 id="settings-title">Settings</h1>
+      <h1 id="settings-title" data-t="settings">Settings</h1>
 
-      <label for="device">Microphone</label>
+      <label for="ui" data-t="appLanguage">App language</label>
+      <select id="ui"></select>
+
+      <label for="device" data-t="microphone">Microphone</label>
       <select id="device"></select>
 
-      <label for="model">Translate with</label>
+      <label for="service" data-t="transcribeWith">Transcribe with</label>
+      <select id="service"></select>
+      <p class="help" id="custom-note" hidden data-t="customNote">Each sentence appears when it’s finished, rather than word by word.</p>
+
+      <label for="model" data-t="translateWith">Translate with</label>
       <select id="model"></select>
 
-      <label for="politeness">Politeness in Japanese and Korean</label>
+      <label for="politeness" data-t="politeness">Politeness in Japanese and Korean</label>
       <select id="politeness">
-        <option value="casual">Casual, for friends and partners</option>
-        <option value="polite">Polite, for most people</option>
-        <option value="formal">Formal, for business</option>
+        <option value="casual" data-t="casual">Casual, for friends and partners</option>
+        <option value="polite" data-t="polite">Polite, for most people</option>
+        <option value="formal" data-t="formal">Formal, for business</option>
       </select>
 
-      <label for="pause">Finish a line after a pause of <output id="pause-value" for="pause"></output></label>
+      <label for="pause"><span data-t="pause">Finish a line after a pause of</span> <output id="pause-value" for="pause"></output></label>
       <input id="pause" type="range" min="0.4" max="2.4" step="0.1">
-      <p class="help">Shorter translates sooner. Longer cuts people off less.</p>
+      <p class="help" data-t="pauseHelp">Shorter translates sooner. Longer cuts people off less.</p>
 
-      <label for="terms">Names and terms</label>
+      <label for="terms" data-t="terms">Names and terms</label>
       <textarea id="terms" rows="4" spellcheck="false" placeholder="Kenji = ケンジ&#10;Shinjuku Gyoen"></textarea>
-      <p class="help">One per line. Use = to fix a translation. ElevenLabs charges 20% more while this list is in use.</p>
+      <p class="help" data-t="termsHelp">One per line. Use = to fix a translation. Some services charge more while this list is in use: ElevenLabs 20% more.</p>
 
       <div class="actions">
-        <button type="submit" class="main" id="done">Done</button>
+        <button type="submit" class="main" id="done" data-t="done">Done</button>
       </div>
     </form>
   </dialog>

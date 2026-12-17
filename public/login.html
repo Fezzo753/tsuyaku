@@ -11,16 +11,18 @@
   <link rel="apple-touch-icon" href="/icon-180.png">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/login.js"></script>
 </head>
 <body class="sign-in">
   <form method="post" action="/login">
     <h1>Tsuyaku</h1>
-    <p class="problem" id="wrong">That password isn’t right.</p>
-    <p class="problem" id="slow">Too many tries. Wait a minute, then try again.</p>
-    <p class="problem" id="unset">There is no password yet. On your computer, run <b>npx wrangler secret put APP_PASSWORD</b> and choose one of 12 characters or more.</p>
-    <label for="password">Password</label>
+    <p class="problem" id="wrong" data-t="wrongPassword">That password isn’t right.</p>
+    <p class="problem" id="slow" data-t="tooMany">Too many tries. Wait a minute, then try again.</p>
+    <p class="problem" id="unset">There is no password yet. On your PC, run <b>npx wrangler secret put APP_PASSWORD</b> and choose one of 12 characters or more.</p>
+    <label for="password" data-t="password">Password</label>
     <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
-    <button type="submit">Sign in</button>
+    <button type="submit" data-t="signIn">Sign in</button>
+    <a class="join-link" href="/join" data-t="joinSomeone">Join someone’s conversation</a>
   </form>
 </body>
 </html>
